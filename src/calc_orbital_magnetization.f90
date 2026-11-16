@@ -865,14 +865,15 @@
   real(dp) :: orb_magn_tot(3)
   real(dp) :: delta_rmc, delta_rmc_gipaw, lambda_mod, delta_g_orb_magn(3)
   real(dp) :: tmp, delta_g_total(3)
-  integer :: ik, ibnd, ipol, s_weight, unp_ele
+  real(dp) :: unp_ele   ! number of unpaired electrons (2S); may be non-integer with smearing
+  integer :: ik, ibnd, ipol, s_weight
 
   !--------------------------------------------------
   ! Relativistic Mass Correction and diamagnetic term
   !--------------------------------------------------
   delta_rmc = 0.d0
   delta_rmc_gipaw = 0.d0
-  unp_ele = nint(tot_magnetization)
+  unp_ele = 0.d0
 
   do ik = 1, nks
     call get_buffer(evc, nwordwfc, iunwfc, ik)
@@ -880,6 +881,9 @@
     current_k = ik
     if (lsda) current_spin = isk(ik)
     s_weight = 1; if (current_spin == 2) s_weight = -1
+    ! spin magnetization (N_up - N_down) from the actual occupations;
+    ! works with smearing, where tot_magnetization is not set
+    unp_ele = unp_ele + s_weight * sum(wg(1:nbnd,ik))
 
     CALL gk_sort( xk(1,ik), ngm, g, gcutw, ngk(ik), igk_k(1,ik), g2kin )
     g2kin(1:npw) = g2kin(1:npw) * tpiba2
@@ -901,7 +905,13 @@
   CALL mp_sum( delta_rmc, intra_bgrp_comm )
   CALL mp_sum( delta_rmc, inter_pool_comm )
   CALL mp_sum( delta_rmc_gipaw, inter_pool_comm )
+  CALL mp_sum( unp_ele, inter_pool_comm )
 #endif
+  ! fixed occupations + tot_magnetization: keep the exact integer value
+  ! (-10000 is the QE marker for "tot_magnetization not set")
+  IF ( tot_magnetization /= -10000._dp ) unp_ele = dble(nint(tot_magnetization))
+  IF ( abs(unp_ele) < 1.d-3 ) &
+     CALL errore('calc_g_tensor', 'no unpaired electrons: spin magnetization is zero', 1)
 
 
   delta_rmc = delta_rmc * rydtohar * alpha**2.d0 * g_e * 1d6 / unp_ele
@@ -913,7 +923,7 @@
   write(stdout,*)
   write(stdout,'(5X,''SPIN-ORBIT:'')')
   write(stdout,'(5X,''lambda_so          = '',3(F14.6))') lambda_so
-  write(stdout,'(5X,''unpaired electrons = '',3(I10))') unp_ele
+  write(stdout,'(5X,''unpaired electrons = '',F14.6)') unp_ele
   write(stdout,'(5X,''Contributions to the g-tensor (ppm):'')')
   write(stdout,'(5X,''delta_g RMC        = '',F14.4)') delta_rmc
   write(stdout,'(5X,''delta_g RMC(GIPAW) = '',F14.4)') delta_rmc_gipaw

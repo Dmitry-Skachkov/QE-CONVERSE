@@ -27,7 +27,8 @@ SUBROUTINE newscf
   USE control_flags, ONLY : restart, io_level, lscf, iprint, &
                             david, max_cg_iter, nexxiter, &
                             isolve, tr2, ethr, mixing_beta, nmix, niter, &
-                            iverbosity, do_makov_payne, ldftd3, noinv
+                            iverbosity, do_makov_payne, ldftd3, noinv, &
+                            imix
   USE extrapolation, ONLY : extrapolate_charge
   USE kinds,         ONLY : dp
   USE input_parameters, ONLY : startingpot, startingwfc, restart_mode
@@ -70,6 +71,7 @@ SUBROUTINE newscf
 !  starting_pot='file'  ! read potential from preav scf
 ! Initialization of wfc
   starting_wfc='atomic'
+  starting_pot='file'
   report=0
   CALL check_stop_init()
   CALL setup_para ( dfftp%nr3, 1, nbnd )
@@ -113,8 +115,9 @@ SUBROUTINE newscf
   isolve=0
   ethr = conv_threshold
   !
-  nmix=8
-  niter=100
+  nmix=12
+  niter=300
+  imix=2
   nexxiter=100
   !
   if ( lda_plus_u ) call openfil  ! sets nwordwfcU and opens iunhub for DFT+U
