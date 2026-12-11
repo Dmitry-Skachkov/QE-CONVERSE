@@ -150,6 +150,8 @@ if (.not. ionode .or. my_image_id > 0) goto 400
   !read ground state wavefunctions  
   CALL read_file ( )
   call stop_clock ('read_file')
+  ! Delta-SCF: rebuild f_inp for occupations='from_input'
+  call restore_fixed_occ ( )
   call gipaw_setup ( )
   if (any(m_0 /= 0.d0)) then
      call init_nmr
