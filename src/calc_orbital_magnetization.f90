@@ -19,7 +19,8 @@
   USE lsda_mod,              ONLY : current_spin, lsda, isk, nspin
   USE gipaw_module,          ONLY : lambda_so, dudk_method, lhub_magnetization
   USE paw_gipaw,             ONLY : paw_vkb, paw_nkb, paw_becp
-  USE ener,                  ONLY : ef
+  USE ener,                  ONLY : ef, ef_up, ef_dw
+  USE klist,                 ONLY : two_fermi_energies
   USE ldaU,                 ONLY : lda_plus_u, wfcU, Hubbard_projectors, nwfcU, lda_plus_u_kind
   USE io_files,             ONLY : nwordwfcU, iunhub
   USE buffers,               ONLY : get_buffer
@@ -58,6 +59,9 @@
   integer :: ierr, num_procs, rank, root, i, dd, comm_rank
   integer :: ibnd_start, ibnd_end
   real :: partial_value, gathered_kp_berry(6)
+  ! spin-resolved Berry curvature and Fermi energies for the -2*ef*BC term
+  real(dp) :: bc_spin(3,2), ef_spin(2), ef_bc(3)
+  integer :: is, nspin_bc
 
   ind(:,1) = (/ 2, 3 /)
   ind(:,2) = (/ 3, 1 /)
@@ -85,6 +89,7 @@
   write(stdout,*)
   write(stdout,'(5X,''Computing the orbital magnetization (bohr mag/cell):'')')
   berry_curvature = 0.d0
+  bc_spin = 0.d0
   orb_magn_LC = 0.d0
   orb_magn_IC = 0.d0
   delta_M_bare = 0.d0
@@ -118,6 +123,7 @@
     current_k = ik
     current_spin = 1
     if (lsda) current_spin = isk(ik)
+    is = current_spin
 
     ! Needed by vhpsi_UV
     IF (lda_plus_u .AND. lda_plus_u_kind == 2) THEN
@@ -170,6 +176,7 @@
         kp_berry(kk) = kp_berry(kk) + 2.d0*wg(ibnd,ik)*imag(braket)
         berry_curvature(kk) = berry_curvature(kk) + &
                               2.d0*wg(ibnd,ik)*imag(braket)
+        bc_spin(kk,is) = bc_spin(kk,is) + 2.d0*wg(ibnd,ik)*imag(braket)
         kp_M_IC(kk) = kp_M_IC(kk) + 2.d0*wg(ibnd,ik)*et(ibnd,ik)*imag(braket)
         orb_magn_IC(kk) = orb_magn_IC(kk) + &
                          2.d0*wg(ibnd,ik)*et(ibnd,ik)*imag(braket)
@@ -217,12 +224,15 @@
   call mp_sum(orb_magn_LC, intra_bgrp_comm )
   call mp_sum(orb_magn_IC, intra_bgrp_comm )
   call mp_sum(berry_curvature, intra_bgrp_comm )
+  call mp_sum(bc_spin, intra_bgrp_comm )
   call mp_sum(orb_magn_LC, inter_bgrp_comm )
   call mp_sum(orb_magn_IC, inter_bgrp_comm )
   call mp_sum(berry_curvature, inter_bgrp_comm )
+  call mp_sum(bc_spin, inter_bgrp_comm )
   call mp_sum(orb_magn_LC, inter_pool_comm )
   call mp_sum(orb_magn_IC, inter_pool_comm )
   call mp_sum(berry_curvature, inter_pool_comm )
+  call mp_sum(bc_spin, inter_pool_comm )
   call mp_sum(delta_M_bare, inter_pool_comm )
   call mp_sum(delta_M_hub_U,  inter_pool_comm )
   call mp_sum(delta_M_hub_V,  inter_pool_comm )
@@ -258,7 +268,29 @@
   write(stdout,*)
 
   write(stdout,'(5X,''Berry curvature    = '',3(F14.6))') berry_curvature
+  ! Fermi energy entering the -2*ef*BC term, one per spin channel.
+  ! With smearing + tot_magnetization (two_fermi_energies) each spin
+  ! channel has its own chemical potential: use ef_up / ef_dw instead
+  ! of the single ef (which QE sets to their average).
+  nspin_bc = 1
+  if (lsda) nspin_bc = 2
+  ef_spin(:) = ef
+  if (lsda .and. lgauss .and. two_fermi_energies) then
+    ef_spin(1) = ef_up
+    ef_spin(2) = ef_dw
+  endif
+  ef_bc(:) = 0.d0
+  do is = 1, nspin_bc
+    ef_bc(:) = ef_bc(:) + ef_spin(is)*bc_spin(:,is)
+  enddo
   write(stdout,'(5X,''Fermi energy       = '',F14.6,'' rydberg'')') ef
+  if (lsda) then
+    do is = 1, 2
+      write(stdout,'(5X,''Berry curv. spin'',I2,'' = '',3(F14.6))') is, bc_spin(:,is)
+      write(stdout,'(5X,''Fermi en.  spin'',I2,'' = '',F14.6,'' rydberg (used in -2*ef*BC)'')') &
+            is, ef_spin(is)
+    enddo
+  endif
   write(stdout,*)
 
   write(stdout,'(5X,''NUCLEAR DIPOLE ON ATOM'',I4,'':'')') m_0_atom
@@ -278,9 +310,9 @@
     write(stdout,*)
     write(stdout,'(5X,''(with Berry curvature term)'')')
    endif
-  orb_magn_LC = orb_magn_LC - ef*berry_curvature
-  orb_magn_IC = orb_magn_IC - ef*berry_curvature
-  orb_magn_tot = orb_magn_tot - 2.d0*ef*berry_curvature
+  orb_magn_LC = orb_magn_LC - ef_bc
+  orb_magn_IC = orb_magn_IC - ef_bc
+  orb_magn_tot = orb_magn_tot - 2.d0*ef_bc
   write(stdout,'(5X,''M_LC               = '',3(F14.6))') orb_magn_LC
   write(stdout,'(5X,''M_IC               = '',3(F14.6))') orb_magn_IC
   write(stdout,'(5X,''Delta_M_bare       = '',3(F14.6))') delta_M_bare
