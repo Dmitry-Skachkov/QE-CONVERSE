@@ -24,8 +24,8 @@ SUBROUTINE restore_fixed_occ()
   USE kinds,        ONLY : DP
   USE io_global,    ONLY : stdout
   USE fixed_occ,    ONLY : tfixed_occ, f_inp
-  USE klist,        ONLY : nks, wk, isk, nelec
-  USE lsda_mod,     ONLY : nspin
+  USE klist,        ONLY : nks, wk, nelec
+  USE lsda_mod,     ONLY : nspin, isk
   USE wvfct,        ONLY : nbnd, wg
   USE mp,           ONLY : mp_max
   USE mp_pools,     ONLY : inter_pool_comm
@@ -57,7 +57,10 @@ SUBROUTINE restore_fixed_occ()
      ENDIF
   ENDDO
   !
-  CALL mp_max( f_inp, inter_pool_comm )
+  ! mp_max has no rank-2 real version: reduce one spin column at a time
+  DO is = 1, nspin_occ
+     CALL mp_max( f_inp(:,is), inter_pool_comm )
+  ENDDO
   !
   IF ( ANY(f_inp < 0.0_DP) ) CALL errore('restore_fixed_occ', &
        'could not recover occupations of every spin channel', 1)
